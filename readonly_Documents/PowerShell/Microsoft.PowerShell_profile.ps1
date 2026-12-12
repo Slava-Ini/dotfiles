@@ -5,13 +5,14 @@ Set-Alias -Name ch -Value chezmoi
 Set-Alias -Name hx -Value helix
 
 # Env
-$YAZI_FILE_ONE = "C:\Program Files\Git\usr\bin\file.exe"
+$env:YAZI_FILE_ONE = "C:\Program Files\Git\usr\bin\file.exe"
 $env:DOTNET_ROOT = "C:\Program Files\dotnet"
 $env:Path += ";C:\Users\slava\AppData\Local/avalonia-ls"
 $env:Path += ";$env:USERPROFILE\.cargo\bin"
 
 # Editor
 $env:EDITOR = "hx"
+Set-PSReadLineKeyHandler -Chord Ctrl+g -Function ViEditVisually
 
 # Startship
 Invoke-Expression (&starship init powershell)
