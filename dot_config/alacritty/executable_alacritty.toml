@@ -29,3 +29,18 @@ bindings = [
   { key = "Space", mods = "Control", chars = "\u0000"},
   { key = "F11", action = "ToggleFullscreen" },
 ]
+
+
+# Overrides of the theme: dim the other matches, make the current one stand out.
+# After Enter in vi mode, only the vi cursor marks the current match.
+[colors.search.matches]
+foreground = "#C6D0F5"
+background = "#51576D"
+
+[colors.search.focused_match]
+foreground = "#192330"
+background = "#A6D189"
+
+[colors.vi_mode_cursor]
+text = "#192330"
+cursor = "#FF9E64"

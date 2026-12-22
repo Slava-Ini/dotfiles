@@ -1,6 +1,5 @@
 os:
   editPreset: 'helix'
-
 git:
-  pagers:
-    - pager: delta --dark --paging=never -s
+  diffRenderers:
+    - command: delta --dark --paging=never -s
