@@ -21,13 +21,14 @@ readonly CLEAR="\033[0m"
 function state_label {
   case "$1" in
     wait) printf '0\t%b? needs you%b' "$RED" "$CLEAR" ;;
-    done) printf '1\t%b✓ done     %b' "$GREEN" "$CLEAR" ;;
-    busy) printf '2\t%b~ working  %b' "$YELLOW" "$CLEAR" ;;
-    *)    printf '3\t%b- idle     %b' "$GREY" "$CLEAR" ;;
+    done) printf '1\t%b✓ done%b' "$GREEN" "$CLEAR" ;;
+    busy) printf '2\t%b~ working%b' "$YELLOW" "$CLEAR" ;;
+    *)    printf '3\t%b- idle%b' "$GREY" "$CLEAR" ;;
   esac
 }
 
-# Print one tab-separated row per Claude pane, most urgent first: target, state, directory, title
+# Print one row per Claude pane, most urgent first: "<target>\t<state  directory  title>",
+# with the state and directory columns padded to their widest entry
 function list_agents {
   local target command state dir title
 
@@ -46,7 +47,26 @@ function list_agents {
         printf '%s\t%s\t%s\t%s\n' "$(state_label "$state")" "$target" "${dir/#${HOME}/\~}" "$title"
       done \
     | sort -n \
-    | awk -F'\t' -v OFS='\t' '{ print $3, $2, $4, $5 }'
+    | align_columns
+}
+
+# Read "<order>\t<state>\t<target>\t<directory>\t<title>" rows; print "<target>\t<aligned text>".
+# Widths ignore colour codes and count characters, not bytes (gawk, UTF-8).
+function align_columns {
+  awk -F'\t' '
+    function width(text) { gsub(/\033\[[0-9;]*m/, "", text); return length(text) }
+    function pad(text, size) { return text sprintf("%*s", size - width(text), "") }
+    {
+      rows[NR] = $0
+      if (width($2) > state_width) state_width = width($2)
+      if (width($4) > dir_width) dir_width = width($4)
+    }
+    END {
+      for (i = 1; i <= NR; i++) {
+        split(rows[i], f, "\t")
+        print f[3] "\t" pad(f[2], state_width) "  " pad(f[4], dir_width) "  " f[5]
+      }
+    }'
 }
 
 # Switch to a pane given as session:window.pane
@@ -58,8 +78,7 @@ function jump_to {
 
 selection="$(
   list_agents | fzf \
-    --ansi --delimiter='\t' --with-nth=2,3,4 --tabstop=2 \
-    --header='enter: jump to agent' \
+    --ansi --delimiter='\t' --with-nth=2 \
     --preview="tmux capture-pane -ep -t {1} | tail -n ${PREVIEW_LINES}" --preview-window=down,60%
 )" || exit 0
 
