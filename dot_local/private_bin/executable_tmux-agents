@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# List every tmux pane running Claude Code, most urgent first, and jump to the chosen one.
+#
+# State comes from the @agent pane option set by hooks (see tmux-agent-state).
+# Without it, the pane counts as idle if Claude's title starts with ✳, otherwise working.
+
+set -euo pipefail
+
+# -- Configuration
+readonly OPTION="@agent"
+readonly PREVIEW_LINES=40
+# --
+
+readonly RED="\033[1;31m"
+readonly GREEN="\033[0;32m"
+readonly YELLOW="\033[0;33m"
+readonly GREY="\033[0;90m"
+readonly CLEAR="\033[0m"
+
+# Print "<sort order>\t<coloured label>" for a state.
+function state_label {
+  case "$1" in
+    wait) printf '0\t%b? needs you%b' "$RED" "$CLEAR" ;;
+    done) printf '1\t%b✓ done     %b' "$GREEN" "$CLEAR" ;;
+    busy) printf '2\t%b~ working  %b' "$YELLOW" "$CLEAR" ;;
+    *)    printf '3\t%b- idle     %b' "$GREY" "$CLEAR" ;;
+  esac
+}
+
+# Print one tab-separated row per Claude pane, most urgent first: target, state, directory, title
+function list_agents {
+  local target command state dir title
+
+  tmux list-panes -a -F "#{session_name}:#{window_index}.#{pane_index}|#{pane_current_command}|#{${OPTION}}|#{pane_current_path}|#{pane_title}" \
+    | while IFS='|' read -r target command state dir title; do
+        [[ "$command" == claude* || -n "$state" ]] || continue
+
+        if [[ -z "$state" ]]; then
+          [[ "$title" == ✳* ]] && state="idle" || state="busy"
+        fi
+
+        # Drop Claude's ✳ or spinner prefix from the title
+        title="${title#✳ }"
+        title="${title#[⠀-⣿] }"
+
+        printf '%s\t%s\t%s\t%s\n' "$(state_label "$state")" "$target" "${dir/#${HOME}/\~}" "$title"
+      done \
+    | sort -n \
+    | awk -F'\t' -v OFS='\t' '{ print $3, $2, $4, $5 }'
+}
+
+# Switch to a pane given as session:window.pane
+function jump_to {
+  local target="$1"
+
+  tmux switch-client -t "${target%%.*}" \; select-window -t "${target%.*}" \; select-pane -t "$target"
+}
+
+selection="$(
+  list_agents | fzf \
+    --ansi --delimiter='\t' --with-nth=2,3,4 --tabstop=2 \
+    --header='enter: jump to agent' \
+    --preview="tmux capture-pane -ep -t {1} | tail -n ${PREVIEW_LINES}" --preview-window=down,60%
+)" || exit 0
+
+jump_to "${selection%%$'\t'*}"

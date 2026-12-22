@@ -14,6 +14,9 @@ Documents
 .config/helix
 .tmux.conf
 .tmux
+.local/bin/claude-sessions
+.local/bin/tmux-agent-state
+.local/bin/tmux-agents
 *.sh
 {{ end }}
 

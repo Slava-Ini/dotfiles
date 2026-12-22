@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Find a past Claude Code session (across all profiles) and resume it in its repo.
+#
+# Usage:
+#   claude-sessions          Pick from every session (filter by date, profile, repo or name)
+#   claude-sessions <text>   Only sessions whose transcript mentions <text>
+#
+# In the picker: enter resumes, ctrl-g searches transcripts for the query, ctrl-r resets.
+
+set -euo pipefail
+
+# -- Configuration
+# Each entry is "<config dir>:<command that runs claude with it>"
+readonly PROFILES=(
+  "${HOME}/.claude-personal:claude-personal"
+  "${HOME}/.claude-work:claude-work"
+  "${HOME}/.claude:claude"
+)
+readonly PREVIEW_PROMPTS=15
+# --
+
+readonly SELF="$(readlink -f "$0")"
+
+# Print the session's name: your /rename (marked ✎), else the agent name, else Claude's auto title.
+function session_name {
+  rg '"type":"(custom-title|agent-name|ai-title)"' "$1" 2>/dev/null \
+    | jq -rs '
+        def latest(type; key): map(select(.type == type)) | last | .[key] // "";
+        [ (latest("custom-title"; "customTitle") | select(. != "") | "✎ " + .),
+          latest("agent-name"; "agentName"),
+          latest("ai-title"; "aiTitle") ]
+        | map(select(. != "")) | first // ""' \
+    || true
+}
+
+# Print the first prompt typed in the session, on one line.
+function first_prompt {
+  rg -m1 '"type":"user".*"content":"' "$1" 2>/dev/null \
+    | jq -r '.message.content | if type == "string" then . else (map(select(.type == "text").text) | join(" ")) end' \
+    | tr '\n\t' '  ' | cut -c1-100 \
+    || true
+}
+
+# Print the directory the session was started in.
+function session_dir {
+  rg -m1 -o '"cwd":"[^"]*"' "$1" 2>/dev/null | cut -d'"' -f4 || true
+}
+
+# Print session transcript files of one profile, optionally only those mentioning a text.
+function transcripts {
+  local projects_dir="$1" text="$2"
+
+  if [[ -n "$text" ]]; then
+    rg -l -i -F --glob '*.jsonl' -- "$text" "$projects_dir" 2>/dev/null || true
+  else
+    find "$projects_dir" -maxdepth 2 -name '*.jsonl'
+  fi
+}
+
+# Print one tab-separated row per session, newest first:
+#   date, profile, directory, name, command, transcript file
+function list_sessions {
+  local text="${1:-}"
+  local profile config_dir command file dir name
+
+  for profile in "${PROFILES[@]}"; do
+    config_dir="${profile%%:*}"
+    command="${profile##*:}"
+    [[ -d "${config_dir}/projects" ]] || continue
+
+    while IFS= read -r file; do
+      dir="$(session_dir "$file")"
+      [[ -n "$dir" ]] || continue
+
+      name="$(session_name "$file")"
+      [[ -n "$name" ]] || name="$(first_prompt "$file")"
+
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$(date -r "$file" '+%Y-%m-%d %H:%M')" \
+        "${command#claude-}" \
+        "${dir/#${HOME}/\~}" \
+        "${name:-—}" \
+        "$command" \
+        "$file"
+    done < <(transcripts "${config_dir}/projects" "$text")
+  done | sort -r
+}
+
+# Print the last prompts typed in a session, for the picker's preview.
+function preview_session {
+  rg '"type":"user".*"content":"' "$1" 2>/dev/null \
+    | jq -r '.message.content | if type == "string" then . else empty end' \
+    | grep -v '^<' \
+    | tail -n "$PREVIEW_PROMPTS" \
+    | sed 's/^/› /' | cut -c1-300 \
+    || true
+}
+
+# Turn a session name into a tmux session name (tmux forbids "." and ":").
+function tmux_session_name {
+  local name="${1#✎ }"
+
+  name="${name//[.:]/-}"
+  printf '%s' "${name:0:40}"
+}
+
+# Resume a session in its directory, in a tmux session named after it
+# (or just print the command when not inside tmux).
+function resume_session {
+  local dir="${1/#\~/${HOME}}" name="$2" command="$3" file="$4"
+  local run="${command} --resume $(basename "$file" .jsonl)"
+  local session
+
+  if [[ -z "${TMUX:-}" ]]; then
+    echo "cd ${dir} && ${run}"
+    return
+  fi
+
+  session="$(tmux_session_name "$name")"
+
+  if ! tmux has-session -t "=${session}" 2>/dev/null; then
+    # Type the command into a normal shell: tmux then sees `claude` running,
+    # and quitting Claude leaves you in a shell in the repo
+    tmux new-session -d -s "$session" -c "$dir"
+    tmux send-keys -t "=${session}:" "$run" Enter
+  fi
+
+  tmux switch-client -t "=${session}"
+}
+
+# Internal entry points used by the picker's preview and reload bindings
+case "${1:-}" in
+  --list)    list_sessions "${2:-}"; exit ;;
+  --preview) preview_session "$2"; exit ;;
+esac
+
+selection="$(
+  list_sessions "${1:-}" | fzf \
+    --delimiter='\t' --with-nth=1,2,3,4 --tabstop=2 \
+    --header='enter: resume  ·  ctrl-g: search transcripts for query  ·  ctrl-r: reset' \
+    --preview="${SELF} --preview {6}" --preview-window=down,40%,wrap \
+    --bind="ctrl-g:reload(${SELF} --list {q})+clear-query" \
+    --bind="ctrl-r:reload(${SELF} --list)"
+)" || exit 0
+
+IFS=$'\t' read -r _ _ dir name command file <<<"$selection"
+resume_session "$dir" "$name" "$command" "$file"

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Claude Code hook: record the agent's state on its tmux pane, for tmux-agents to show.
+#
+# Usage: tmux-agent-state busy|wait|done|clear
+
+set -euo pipefail
+
+# -- Configuration
+readonly OPTION="@agent"
+# --
+
+# Claude passes the hook's details as JSON on stdin; we don't need them
+cat >/dev/null
+
+# Not running inside tmux: nothing to mark
+[[ -n "${TMUX_PANE:-}" ]] || exit 0
+
+case "${1:-}" in
+  busy | wait | done)
+    tmux set-option -p -t "$TMUX_PANE" "$OPTION" "$1"
+    ;;
+  clear)
+    tmux set-option -p -u -t "$TMUX_PANE" "$OPTION"
+    ;;
+esac || true # never fail the Claude hook
