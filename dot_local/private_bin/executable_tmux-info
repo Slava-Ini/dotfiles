@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Show the pane's full path (left) and CPU, memory and date (right) in tmux's message line.
+#
+# Usage: tmux-info <client> <directory>
+
+set -euo pipefail
+
+# -- Configuration
+readonly SEPARATOR="  ·  "
+readonly DATE_FORMAT="%a %d %b %H:%M"
+readonly CPU_SAMPLE_SECONDS=0.2
+# --
+
+# Print the total and idle CPU time since boot.
+function cpu_times {
+  awk '/^cpu / { print $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9, $5 + $6 }' /proc/stat
+}
+
+# Print CPU use over a short sample, in percent.
+function cpu_usage {
+  local total_before idle_before total idle
+
+  read -r total_before idle_before < <(cpu_times)
+  sleep "$CPU_SAMPLE_SECONDS"
+  read -r total idle < <(cpu_times)
+
+  awk -v total="$((total - total_before))" -v idle="$((idle - idle_before))" \
+    'BEGIN { printf "%.0f%%", (total > 0) ? 100 * (total - idle) / total : 0 }'
+}
+
+# Print used and total memory in GiB.
+function memory_usage {
+  awk '
+    /^MemTotal:/     { total = $2 }
+    /^MemAvailable:/ { available = $2 }
+    END { printf "%.1f/%.0f GB", (total - available) / 1024 ^ 2, total / 1024 ^ 2 }' /proc/meminfo
+}
+
+client="$1"
+left=" ${2/#${HOME}/\~}"
+right="cpu $(cpu_usage)${SEPARATOR}mem $(memory_usage)${SEPARATOR}$(date "+${DATE_FORMAT}") "
+
+# Push the right part to the edge, shortening a path that doesn't fit from its start
+width="$(tmux display-message -p -c "$client" '#{client_width}')"
+space=$((width - ${#right} - 2))
+if ((space > 2 && ${#left} > space)); then
+  left=" …${left: -$((space - 2))}"
+fi
+padding=$((width - ${#left} - ${#right}))
+
+# -l: show the text as is, since tmux would expand any "#" or "%" in it
+tmux display-message -c "$client" -l "$(printf '%s%*s%s' "$left" "$((padding > 0 ? padding : 1))" "" "$right")"
